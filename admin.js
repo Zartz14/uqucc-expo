@@ -2,10 +2,11 @@
    كل نص يدخله المستخدم يمرّ عبر EXPO.esc قبل أي innerHTML. */
 (function () {
   'use strict';
-  var A = window.AUTH, E = window.EXPO, S = window.EXPO_STORE, esc = E.esc;
-  if (!A || !A.session()) { location.replace('login.html'); return; }
+  var API = window.API, E = window.EXPO, S = window.EXPO_STORE, esc = E.esc;
+  var CTX = { mode: 'local', user: null }; /* 'server' (cookie session + /api) or 'local' (plain static server: browser storage only) */
+  var ROLE_AR = { admin: 'مدير', editor: 'محرر' };
 
-  var VIEWS = ['overview', 'projects', 'camps', 'settings'];
+  var VIEWS = ['overview', 'projects', 'camps', 'users', 'settings'];
   var RANK = ['', 'الأول', 'الثاني', 'الثالث'];
   var MAX_UNDO = 100, MAX_LOG = 60, LOGKEY = 'expo.admin.log';
   var KEYCAPS = ['activity', 'sparkles', 'cursor', 'chart', 'briefcase', 'crosshair', 'key'];
@@ -89,41 +90,53 @@
   /* ---------- state ---------- */
   var D, F = [], byKey = {}, kc = 0;
   var undoSt = [], redoSt = [], logs = [];
-  var ui = { q: '', camp: '', sub: '', kind: '', win: false, mode: 'list', sel: new Set(), more: null, dirty: false, err: false, saveAt: null };
+  var ui = { q: '', camp: '', sub: '', kind: '', win: false, mode: 'list', sel: new Set(), more: null, dirty: false, err: false, saveAt: null, sv: 'saved', base: 0, conflict: null };
+  var serverLog = [], users = [], saveT = null, inflight = false, again = false, logT = null;
   var dlgState = null, touched = {}, dlg;
   function nk() { return 'k' + (++kc); }
 
-  function normalize(d) {
+  /* ---------- sanitising (limits, http(s)-only links, safe icon data URLs) ---------- */
+  function str(v, n) { return String(v == null ? '' : v).slice(0, n); }
+  function okLink(v) {
+    v = str(v, 500).trim(); if (!v) return '';
+    try { var u = new URL(v); return /^https?:$/.test(u.protocol) ? v : ''; } catch (e) { return ''; }
+  }
+  function okGlyph(g) {
+    g = String(g == null ? '' : g);
+    if (GL[g]) return g;
+    if (g.indexOf('data:') === 0) return /^data:image\/(png|svg\+xml|webp);base64,[A-Za-z0-9+\/=]+$/.test(g) && g.length <= 140000 ? g : '';
+    return Array.from(g).slice(0, 4).join('');
+  }
+  function normalize(d, noKeys) {
     d = d || {};
-    d.siteUrl = typeof d.siteUrl === 'string' ? d.siteUrl : '';
-    d.sample = !!d.sample; d.event = typeof d.event === 'string' ? d.event : '';
+    d.siteUrl = okLink(d.siteUrl); d.sample = !!d.sample; d.event = str(d.event, 80);
     d.camps = Array.isArray(d.camps) ? d.camps : [];
     var ids = {};
     d.camps.forEach(function (c, ci) {
-      c.name = String(c.name || 'معسكر ' + (ci + 1)); c.short = String(c.short || c.name); c.theme = c.theme === 'tw' ? 'tw' : 'cc';
-      var id = slug(c.id) || 'camp-' + (ci + 1), base = id, n = 2; while (ids[id]) id = base + '-' + (n++);
+      c.name = str(c.name || 'معسكر ' + (ci + 1), 60); c.short = str(c.short || c.name, 30); c.theme = c.theme === 'tw' ? 'tw' : 'cc';
+      var id = slug(str(c.id, 40)) || 'camp-' + (ci + 1), base = id, n = 2; while (ids[id]) id = base + '-' + (n++);
       ids[id] = 1; c.id = id;
-      c.glyph = c.glyph ? String(c.glyph) : (c.theme === 'tw' ? 'shield' : 'terminal');
+      c.glyph = okGlyph(c.glyph) || (c.theme === 'tw' ? 'shield' : 'terminal');
       c.subs = Array.isArray(c.subs) ? c.subs : [];
       if (!c.subs.length) c.subs.push({ name: 'عام', icon: 'sparkles', projects: [] });
       var seen = {};
       c.subs.forEach(function (s) {
-        s.name = String(s.name || 'عام'); s.icon = KEYCAPS.indexOf(s.icon) > -1 ? s.icon : 'sparkles';
-        s.glyph = s.glyph ? String(s.glyph) : s.icon;
+        s.name = str(s.name || 'عام', 80); s.icon = KEYCAPS.indexOf(s.icon) > -1 ? s.icon : 'sparkles';
+        s.glyph = okGlyph(s.glyph) || s.icon;
         s.projects = (Array.isArray(s.projects) ? s.projects : []).filter(function (p) { return p && typeof p === 'object'; });
         s.projects.forEach(function (p) {
-          p.name = String(p.name || ''); p.team = String(p.team || ''); p.link = String(p.link || ''); p.desc = String(p.desc || '');
+          p.name = str(p.name, 80); p.team = str(p.team, 80); p.link = okLink(p.link); p.desc = str(p.desc, 280);
           p.kind = p.kind === 'solo' ? 'solo' : 'team';
-          if (p.img != null && p.img !== '') p.img = String(p.img); else delete p.img;
+          if (p.img != null && p.img !== '') p.img = str(p.img, 200); else delete p.img;
           var w = Math.max(0, Math.min(3, parseInt(p.winner, 10) || 0));
           if (w && !seen[w]) { p.winner = w; seen[w] = 1; } else delete p.winner;
-          p._k = nk();
+          if (!noKeys) p._k = nk();
         });
       });
     });
     return d;
   }
-  function cleanData() { return JSON.parse(JSON.stringify(D, function (k, v) { return k === '_k' ? undefined : v; })); }
+  function cleanData() { return normalize(JSON.parse(JSON.stringify(D, function (k, v) { return k === '_k' ? undefined : v; })), true); }
   function flat() {
     var out = [], n = 0; byKey = {};
     D.camps.forEach(function (c, ci) { c.subs.forEach(function (s, si) { s.projects.forEach(function (p, pi) {
@@ -150,16 +163,51 @@
 
   /* ---------- save / history ---------- */
   function persist() {
-    try { S.save(cleanData()); ui.err = false; ui.dirty = false; ui.saveAt = new Date(); }
-    catch (e) { ui.err = true; toast('تعذّر الحفظ في هذا المتصفح (التخزين ممتلئ أو معطّل). صدّر البيانات للاحتفاظ بها.', { kind: 'err' }); }
-    chip();
+    if (CTX.mode === 'local') {
+      try { S.save(cleanData()); ui.err = false; ui.dirty = false; ui.saveAt = new Date(); ui.sv = 'saved'; }
+      catch (e) { ui.err = true; ui.sv = 'err'; toast('تعذّر الحفظ في هذا المتصفح (التخزين ممتلئ أو معطّل). صدّر البيانات للاحتفاظ بها.', { kind: 'err' }); }
+      chip(); return;
+    }
+    ui.sv = 'saving'; ui.dirty = false; clearTimeout(saveT); saveT = setTimeout(flush, 800); chip();
   }
+  function flush() {
+    clearTimeout(saveT);
+    if (inflight) { again = true; return; }
+    inflight = true; ui.sv = 'saving'; chip();
+    API.req('PUT', '/api/data', { data: cleanData(), base: ui.base }).then(function (r) {
+      inflight = false;
+      if (r.ok && r.json) { ui.base = r.json.updated; ui.saveAt = new Date(); ui.conflict = null; if (again) { again = false; flush(); return; } ui.sv = 'saved'; chip(); logRefresh(); return; }
+      again = false;
+      if (r.status === 409) { ui.sv = 'conflict'; ui.conflict = r.json || {}; chip(); showConflict(); return; }
+      ui.sv = 'err'; chip();
+      if (r.status === 401) { toast('انتهت الجلسة. سجّل الدخول من جديد.', { kind: 'err' }); setTimeout(function () { location.replace('login.html'); }, 1600); }
+      else if (r.status === 403) toast('لا تملك صلاحية حفظ التعديلات.', { kind: 'err' });
+      else if (r.status === 400 && r.json && r.json.details) toast('رفض الخادم البيانات: ' + [].concat(r.json.details).slice(0, 3).join(' · '), { kind: 'err' });
+      else toast(API.msg(r, 'تعذّر الحفظ على الخادم.'), { kind: 'err' });
+    }, function () { inflight = false; again = false; ui.sv = 'err'; chip(); toast('تعذّر الاتصال بالخادم. لم تُحفظ التعديلات بعد.', { kind: 'err' }); });
+  }
+  var CHIP = { saved: 'محفوظ', saving: 'جارٍ الحفظ…', dirty: 'تغييرات غير محفوظة', err: 'تعذّر الحفظ', conflict: 'تعارض في الحفظ' };
   function chip() {
-    var c = $('#chip'), st = ui.err ? 'err' : ui.dirty ? 'dirty' : 'saved';
-    c.setAttribute('data-state', st);
-    $('#chipT').textContent = st === 'err' ? 'تعذّر الحفظ' : st === 'dirty' ? 'تغييرات غير محفوظة' : 'محفوظ';
-    c.title = ui.saveAt ? 'آخر حفظ ' + pad(ui.saveAt.getHours()) + ':' + pad(ui.saveAt.getMinutes()) + ':' + pad(ui.saveAt.getSeconds()) : (S.isCustom() ? 'نسخة معدّلة محفوظة في هذا المتصفح' : 'بيانات data.js الافتراضية');
+    var c = $('#chip'), st = ui.sv === 'err' ? 'err' : ui.sv === 'conflict' ? 'conflict' : ui.sv === 'saving' ? 'saving' : ui.dirty ? 'dirty' : 'saved';
+    c.setAttribute('data-state', st); $('#chipT').textContent = CHIP[st];
+    $('#retry').hidden = !(st === 'err' || st === 'conflict');
+    c.title = ui.saveAt ? 'آخر حفظ ' + pad(ui.saveAt.getHours()) + ':' + pad(ui.saveAt.getMinutes()) + ':' + pad(ui.saveAt.getSeconds()) : (CTX.mode === 'server' ? 'البيانات من الخادم' : S.isCustom() ? 'نسخة معدّلة محفوظة في هذا المتصفح' : 'بيانات data.js الافتراضية');
   }
+  function showConflict() {
+    var j = ui.conflict || {}, d = $('#conf');
+    $('#confB').textContent = 'حفظ ' + (j.by ? '«' + j.by + '»' : 'مستخدم آخر') + ' تغييرات أحدث على الموقع' + (j.updated ? ' (' + fmtT(j.updated) + ')' : '') + ' بعد أن حمّلت نسختك. اختر نسخة الآخر لتحميلها (تُستبدل نسختك الحالية، ويمكنك التراجع)، أو استبدل عمله بنسختك.';
+    if (!d.open) d.showModal(); $('#confTheirs').focus();
+  }
+  function conflictTheirs() {
+    API.req('GET', '/api/data').then(function (r) {
+      if (!(r.ok && r.json)) { toast(API.msg(r, 'تعذّر تحميل نسخة الخادم.'), { kind: 'err' }); return; }
+      undoSt.push({ s: JSON.stringify(D), label: 'قبل تحميل نسخة الآخر' }); redoSt.length = 0;
+      D = normalize(r.json.data ? clone(r.json.data) : clone(S.defaults)); ui.base = r.json.updated; ui.sv = 'saved'; ui.conflict = null; ui.sel.clear();
+      $('#conf').close(); L('⇣', 'loaded latest from server'); renderAll({ force: true }); toast('حُمّلت نسخة الخادم');
+    }, function () { toast('تعذّر الاتصال بالخادم', { kind: 'err' }); });
+  }
+  function conflictMine() { if (ui.conflict) ui.base = ui.conflict.updated; ui.conflict = null; $('#conf').close(); flush(); }
+  function fmtT(ms) { var d = new Date(+ms); return ms ? d.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—'; }
   function commit(label, fn, opts) {
     var before = JSON.stringify(D);
     fn();
@@ -270,8 +318,15 @@
       h += '<li class="ll k-' + kind + '"><time class="lt">' + esc(l.t) + '</time><b class="ls" aria-hidden="true">' + esc(l.s) + '</b><span class="lm">' + esc(l.m).replace(/«([^»]*)»/g, '«<bdi>$1</bdi>»') + '</span></li>';
     });
     if (!logs.length) h = '<li class="ll k-mod"><span class="lm">no activity yet</span></li>';
+    if (serverLog.length) {
+      h += '<li class="ll sep" aria-hidden="true"><span class="lm">── server audit log ──</span></li>';
+      serverLog.slice().reverse().forEach(function (l) {
+        var d = new Date(+l.t);
+        h += '<li class="ll k-mod"><time class="lt">' + (isNaN(d) ? '' : pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())) + '</time><b class="ls" aria-hidden="true">●</b><span class="lm">' + esc((l.user || '?') + ' ' + (l.action || '') + (l.detail ? ' ' + l.detail : '')) + '</span></li>';
+      });
+    }
     box.innerHTML = h + '<li class="ll cur" aria-hidden="true"><span class="lp">$</span><span class="caret"></span></li>';
-    $('#logCount').textContent = logs.length; box.scrollTop = box.scrollHeight;
+    $('#logCount').textContent = logs.length + serverLog.length; box.scrollTop = box.scrollHeight;
   }
   function renderFilters() {
     var fc = $('#fCamp'), fs = $('#fSub'), h = '<option value="">كل المعسكرات</option>';
@@ -386,7 +441,7 @@
   }
   function renderSettings() {
     $('#sEvent').value = D.event || ''; $('#sSite').value = D.siteUrl || ''; $('#sSample').checked = !!D.sample; $('#sSiteE').textContent = ''; $('#sSite').removeAttribute('aria-invalid');
-    $('#whoami').textContent = A.user();
+    $('#whoami').textContent = CTX.user ? CTX.user.username : '';
     $$('input[name=theme]').forEach(function (r) { r.checked = r.value === pref('theme', 'system'); });
     $$('input[name=dens]').forEach(function (r) { r.checked = r.value === pref('density', 'comfortable'); });
     $('#sMotion').checked = pref('motion', 'full') === 'reduce';
@@ -395,9 +450,11 @@
   /* ---------- routing / appearance ---------- */
   function route(focusHead) {
     var v = location.hash.slice(1); if (VIEWS.indexOf(v) < 0) v = 'overview';
+    if (v === 'users' && !isAdmin()) v = 'overview';
     $$('.view').forEach(function (s) { s.hidden = s.getAttribute('data-view') !== v; });
     $$('#nav a').forEach(function (a) { if (a.getAttribute('data-view') === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     document.title = $('#v-' + v + ' h1').textContent + ' · لوحة إدارة المعرض';
+    if (v === 'users') loadUsers();
     if (focusHead) { window.scrollTo(0, 0); $('#h-' + v).focus({ preventScroll: true }); }
   }
   var mq = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : null;
@@ -498,7 +555,7 @@
     $$('.err', dlg).forEach(function (x) { x.textContent = ''; }); $$('[aria-invalid]', dlg).forEach(function (x) { x.removeAttribute('aria-invalid'); });
     descCount(); preview(); winHint(); dlg.showModal(); $('#fName').focus();
   }
-  function descCount() { var n = $('#fDesc').value.length, c = $('#descCnt'); c.textContent = n + '/140'; c.classList.toggle('warn', n >= 130); }
+  function descCount() { var n = $('#fDesc').value.length, c = $('#descCnt'); c.textContent = n + '/280'; c.classList.toggle('warn', n >= 260); }
   function modelOf(name, team, link, desc, img, c, si, s, winner, id) {
     return { id: id, name: name, team: team, maker: team, link: link, desc: desc, img: img, camp: { theme: c.theme === 'tw' ? 'tw' : 'cc', short: c.short || c.name, name: c.name }, sub: si, subLabel: s ? s.name : '', icon: s ? s.icon : '', winner: winner };
   }
@@ -517,7 +574,7 @@
     if ($('#fSubSel').disabled) er.Sub = 'هذا المعسكر بلا معسكرات فرعية.';
     v = $('#fLink').value.trim();
     if (v) { var u = null; try { u = new URL(v); } catch (x) { u = null; } if (!u || !/^https?:$/.test(u.protocol) || /\s/.test(v)) er.Link = 'رابط غير صالح. يجب أن يبدأ بـ https:// أو http://'; }
-    if ($('#fDesc').value.length > 140) er.Desc = 'الوصف أطول من 140 حرفًا.';
+    if ($('#fDesc').value.length > 280) er.Desc = 'الوصف أطول من 280 حرفًا.';
     v = $('#fImg').value.trim();
     if (v && !/^(https?:\/\/\S+|[\w\-؀-ۿ./%]+\.(png|jpe?g|webp|gif|svg|avif))$/i.test(v)) er.Img = 'مسار صورة غير صالح، مثل img/nabd.png';
     return er;
@@ -610,11 +667,11 @@
     rd.readAsText(f);
   }
   function doReset() {
-    ask('إعادة التعيين للافتراضي؟', 'ستُحذف كل تعديلاتك المحفوظة في هذا المتصفح ويعود الموقع إلى بيانات data.js الأصلية. يمكنك التراجع بعدها بـ Ctrl+Z.', 'إعادة التعيين', true).then(function (ok) {
+    ask('إعادة التعيين للافتراضي؟', (CTX.mode === 'server' ? 'ستُستبدل بيانات الخادم بنسخة data.js الأصلية للجميع. ' : 'ستُحذف كل تعديلاتك المحفوظة في هذا المتصفح ويعود الموقع إلى بيانات data.js الأصلية. ') + 'يمكنك التراجع بعدها بـ Ctrl+Z.', 'إعادة التعيين', true).then(function (ok) {
       if (!ok) return;
       undoSt.push({ s: JSON.stringify(D), label: 'إعادة التعيين' }); redoSt.length = 0;
-      S.reset(); D = normalize(clone(S.defaults)); ui.sel.clear(); ui.dirty = false; ui.err = false; ui.saveAt = null;
-      L('↺', 'reset to default data.js'); renderAll({ force: true }); toast('أُعيدت البيانات للافتراضي', { undo: true });
+      if (CTX.mode === 'local') S.reset(); D = normalize(clone(S.defaults)); ui.sel.clear(); ui.dirty = false; ui.err = false; ui.saveAt = null;
+      L('↺', 'reset to default data.js'); if (CTX.mode === 'server') persist(); renderAll({ force: true }); toast('أُعيدت البيانات للافتراضي', { undo: true });
     });
   }
 
@@ -751,10 +808,102 @@
   function changePw(e) {
     e.preventDefault(); var er = $('#pwErr'), o = $('#pwOld').value, n = $('#pwNew').value, n2 = $('#pwNew2').value; er.textContent = '';
     if (!o) { er.textContent = 'أدخل كلمة المرور الحالية.'; $('#pwOld').focus(); return; }
-    if (n.length < 6) { er.textContent = 'كلمة المرور الجديدة أقصر من 6 أحرف.'; $('#pwNew').focus(); return; }
+    if (n.length < 10) { er.textContent = 'كلمة المرور الجديدة أقصر من 10 أحرف.'; $('#pwNew').focus(); return; }
     if (n !== n2) { er.textContent = 'تأكيد كلمة المرور غير مطابق.'; $('#pwNew2').focus(); return; }
-    A.change(o, n).then(function () { $('#pwForm').reset(); L('~', 'password changed'); renderLog(); toast('تم تغيير كلمة المرور'); }, function (x) { er.textContent = x && x.bad ? 'كلمة المرور الحالية غير صحيحة.' : ((x && x.message) || 'تعذّر التغيير.'); });
+    API.req('POST', '/api/password', { old: o, 'new': n }).then(function (r) {
+      if (r.ok) { $('#pwForm').reset(); toast('تم تغيير كلمة المرور'); logRefresh(); }
+      else er.textContent = r.status === 401 ? 'كلمة المرور الحالية غير صحيحة.' : API.msg(r, 'تعذّر التغيير.');
+    }, function () { er.textContent = 'تعذّر الاتصال بالخادم.'; });
   }
+
+  /* ---------- server: role, audit log, users ---------- */
+  function isAdmin() { return CTX.mode === 'server' && CTX.user && CTX.user.role === 'admin'; }
+  function applyRole() {
+    var srv = CTX.mode === 'server';
+    $('#localBanner').hidden = srv; $('#infoServer').hidden = !srv; $('#infoLocal').hidden = srv;
+    $('#whoChip').hidden = !srv; $('#pwForm').hidden = !srv; $('#navUsers').hidden = !isAdmin();
+    $$('[data-act=signout]').forEach(function (b) { b.hidden = !srv; });
+    if (srv && CTX.user) { $('#whoName').textContent = CTX.user.username; $('#whoRole').textContent = ROLE_AR[CTX.user.role] || CTX.user.role; }
+  }
+  function logRefresh() {
+    if (CTX.mode !== 'server') return; clearTimeout(logT);
+    logT = setTimeout(function () {
+      API.req('GET', '/api/log').then(function (r) { if (r.ok && r.json && Array.isArray(r.json.log)) { serverLog = r.json.log.slice(0, 40); renderLog(); } }, function () { /* ignore */ });
+    }, 300);
+  }
+  function initial(n) { return Array.from(String(n || '?'))[0].toUpperCase(); }
+  function loadUsers() {
+    if (!isAdmin()) return;
+    API.req('GET', '/api/users').then(function (r) {
+      if (r.ok && r.json) { users = r.json.users || []; renderUsers(); } else toast(API.msg(r, 'تعذّر تحميل المستخدمين.'), { kind: 'err' });
+    }, function () { toast('تعذّر الاتصال بالخادم.', { kind: 'err' }); });
+  }
+  function renderUsers() {
+    var me = CTX.user && CTX.user.username, h = '';
+    users.forEach(function (u) {
+      var self = u.username === me, un = esc(u.username);
+      h += '<li class="urow' + (u.disabled ? ' off' : '') + '"><span class="av mono" aria-hidden="true">' + esc(initial(u.username)) + '</span>' +
+        '<div class="un"><strong class="mono">' + un + '</strong>' + (self ? '<span class="rbadge me">أنت</span>' : '') + '<span class="rbadge role-' + (u.role === 'admin' ? 'admin' : 'editor') + '">' + (ROLE_AR[u.role] || esc(u.role)) + '</span>' + (u.disabled ? '<span class="rbadge off">معطّل</span>' : '') + '</div>' +
+        '<div class="um"><span>آخر دخول: <bdi>' + esc(fmtT(u.lastLogin)) + '</bdi></span><span>أُنشئ: <bdi>' + esc(fmtT(u.created)) + '</bdi></span></div>' +
+        '<div class="ua"><label class="fld sm"><span class="sr">دور ' + un + '</span><select data-u="' + un + '" data-f="user-role"><option value="editor"' + (u.role === 'editor' ? ' selected' : '') + '>محرر</option><option value="admin"' + (u.role === 'admin' ? ' selected' : '') + '>مدير</option></select></label>' +
+        '<button type="button" class="btn ico-only" data-act="user-pw" data-u="' + un + '" aria-label="إعادة تعيين كلمة مرور ' + un + '" title="إعادة تعيين كلمة المرور">' + ic('key') + '</button>' +
+        '<button type="button" class="btn" data-act="user-toggle" data-u="' + un + '">' + (u.disabled ? 'تفعيل' : 'تعطيل') + '</button>' +
+        '<button type="button" class="btn ico-only bad" data-act="user-del" data-u="' + un + '" aria-label="حذف ' + un + '" title="حذف">' + ic('trash') + '</button></div></li>';
+    });
+    $('#ulist').innerHTML = h || '<li class="empty"><span class="eico" aria-hidden="true">' + ic('users') + '</span><p class="et">لا يوجد مستخدمون</p></li>';
+  }
+  function userFail(r) { toast(API.msg(r, 'رفض الخادم العملية.'), { kind: 'err' }); loadUsers(); }
+  function patchUser(name, body, okMsg) {
+    API.req('PATCH', '/api/users/' + encodeURIComponent(name), body).then(function (r) { if (r.ok) { toast(okMsg); loadUsers(); logRefresh(); } else userFail(r); }, function () { toast('تعذّر الاتصال بالخادم.', { kind: 'err' }); });
+  }
+  var uMode = null, uTarget = null, uOpener = null;
+  var PW_AL = { lo: 'abcdefghijkmnpqrstuvwxyz', up: 'ABCDEFGHJKLMNPQRSTUVWXYZ', di: '23456789', sy: '!@#$%^&*-_=+?' };
+  function strength(pw) {
+    var cls = 0; if (/[a-z]/.test(pw)) cls++; if (/[A-Z]/.test(pw)) cls++; if (/\d/.test(pw)) cls++; if (/[^A-Za-z0-9]/.test(pw)) cls++;
+    var sc = 0; if (pw.length >= 10) sc++; if (pw.length >= 14) sc++; if (cls >= 3 && pw.length >= 10) sc++; if (pw.length >= 16 && cls >= 3) sc++;
+    return pw.length < 10 ? Math.min(sc, 0) : Math.max(sc, 1);
+  }
+  function pwMeter() {
+    var v = $('#uPw').value, sc = v ? strength(v) : 0, m = $('#uMeter');
+    m.setAttribute('data-s', String(sc)); $('#uStr').textContent = !v ? '' : v.length < 10 ? 'قصيرة: ' + v.length + ' من 10 أحرف على الأقل' : ['', 'مقبولة', 'جيدة', 'قوية', 'قوية جدًا'][sc];
+  }
+  function genPw() {
+    var all = PW_AL.lo + PW_AL.up + PW_AL.di + PW_AL.sy, out = [], buf = new Uint32Array(24);
+    crypto.getRandomValues(buf);
+    [PW_AL.lo, PW_AL.up, PW_AL.di, PW_AL.sy].forEach(function (a, i) { out.push(a[buf[i] % a.length]); });
+    for (var i = 4; i < 18; i++) out.push(all[buf[i] % all.length]);
+    for (var j = out.length - 1; j > 0; j--) { var k = buf[j] % (j + 1), t = out[j]; out[j] = out[k]; out[k] = t; }
+    return out.join('');
+  }
+  function openUser(mode, name) {
+    uMode = mode; uTarget = name || null; uOpener = fingerprint(document.activeElement);
+    $('#uT').textContent = mode === 'add' ? 'مستخدم جديد' : 'كلمة مرور جديدة لـ ' + name; $('#uK').textContent = mode === 'add' ? 'NEW USER' : 'RESET PASSWORD';
+    $('#uNameW').hidden = mode !== 'add'; $('#uRoleW').hidden = mode !== 'add';
+    $('#uName').value = ''; $('#uPw').value = ''; $('#uPw').type = 'password'; $('#uShow').textContent = 'إظهار'; $('#uShow').setAttribute('aria-pressed', 'false'); $('#uErr').textContent = '';
+    $$('input[name=urole]')[0].checked = true; pwMeter(); $('#uSave').textContent = mode === 'add' ? 'إضافة المستخدم' : 'حفظ كلمة المرور';
+    $('#udlg').showModal(); (mode === 'add' ? $('#uName') : $('#uPw')).focus();
+  }
+  function closeUser() { var d = $('#udlg'); if (d.open) d.close(); var el = null; try { el = uOpener && $(uOpener); } catch (x) { el = null; } if (el) el.focus({ preventScroll: true }); }
+  function saveUser(e) {
+    e.preventDefault(); var er = $('#uErr'), pw = $('#uPw').value; er.textContent = '';
+    var name = $('#uName').value.trim().toLowerCase();
+    if (uMode === 'add' && !/^[a-z0-9_.-]{3,32}$/.test(name)) { er.textContent = 'اسم المستخدم من 3 إلى 32: أحرف إنجليزية صغيرة وأرقام و . _ -'; $('#uName').focus(); return; }
+    if (pw.length < 10) { er.textContent = 'كلمة المرور أقصر من 10 أحرف.'; $('#uPw').focus(); return; }
+    var done = function (r) { if (r.ok) { closeUser(); toast(uMode === 'add' ? 'أُضيف المستخدم' : 'تم تغيير كلمة المرور'); loadUsers(); logRefresh(); } else er.textContent = API.msg(r, 'رفض الخادم العملية.'); };
+    var fail = function () { er.textContent = 'تعذّر الاتصال بالخادم.'; };
+    if (uMode === 'add') API.req('POST', '/api/users', { username: name, password: pw, role: $('input[name=urole]:checked').value }).then(done, fail);
+    else API.req('PATCH', '/api/users/' + encodeURIComponent(uTarget), { password: pw }).then(done, fail);
+  }
+  function userAct(act, name) {
+    if (act === 'user-add') openUser('add');
+    else if (act === 'user-pw') openUser('pw', name);
+    else if (act === 'user-toggle') { var u = users.filter(function (x) { return x.username === name; })[0]; if (u) patchUser(name, { disabled: !u.disabled }, u.disabled ? 'فُعّل الحساب' : 'عُطّل الحساب'); }
+    else if (act === 'user-del') ask('حذف «' + name + '»؟', 'سيفقد هذا المستخدم الدخول نهائيًا. لا يمكن التراجع عن حذف المستخدمين.', 'حذف', true).then(function (ok) {
+      if (!ok) return;
+      API.req('DELETE', '/api/users/' + encodeURIComponent(name)).then(function (r) { if (r.ok) { toast('حُذف المستخدم'); loadUsers(); logRefresh(); } else userFail(r); }, function () { toast('تعذّر الاتصال بالخادم.', { kind: 'err' }); });
+    });
+  }
+  function signOut() { (CTX.mode === 'server' ? API.req('POST', '/api/logout', {}) : Promise.resolve()).then(function () { location.replace('login.html'); }, function () { location.replace('login.html'); }); }
 
   /* ---------- events ---------- */
   function menu(open) { $('#top').classList.toggle('menu-open', open); $('#menuBtn').setAttribute('aria-expanded', String(open)); }
@@ -770,7 +919,10 @@
       case 'export-json': download('expo-data-' + stamp() + '.json', JSON.stringify(cleanData(), null, 2) + '\n', 'application/json'); L('⇡', 'exported JSON'); renderLog(); toast('نُزِّل ملف JSON'); break;
       case 'import': $('#fileIn').click(); break;
       case 'reset': doReset(); break;
-      case 'signout': A.end(); location.replace('login.html'); break;
+      case 'signout': signOut(); break;
+      case 'retry': if (ui.sv === 'conflict') showConflict(); else flush(); break;
+      case 'user-add': case 'user-pw': case 'user-toggle': case 'user-del': userAct(act, t.getAttribute('data-u')); break;
+      case 'u-close': closeUser(); break;
       case 'add': openProject(null); break;
       case 'edit': if ($('#pvd').open) $('#pvd').close(); openProject(k); break;
       case 'preview': openPreview(k); break;
@@ -798,7 +950,7 @@
     dlg = $('#dlg');
     $$('[data-i]').forEach(function (el) { el.innerHTML = ic(el.getAttribute('data-i')); });
     applyPrefs(); if (mq && mq.addEventListener) mq.addEventListener('change', applyTheme);
-    D = normalize(clone(S.get())); loadLog(); flat();
+    loadLog(); flat();
     if (!logs.length) L('$', 'session started · ' + F.length + ' projects loaded');
     var lo = pref('logopen', '0') === '1'; $('#logBody').hidden = !lo; $('#logTgl').setAttribute('aria-expanded', String(lo));
 
@@ -807,7 +959,7 @@
       if (ui.more && !(tg.closest && tg.closest('.more'))) { ui.more = null; renderList(); }
       if (t && t.getAttribute('data-act') !== 'sel' && !t.disabled) { onAct(t); return; }
       var m = tg.closest && tg.closest('.seg [data-mode]'); if (m) { ui.mode = m.getAttribute('data-mode'); renderList(); return; }
-      if (tg.closest && tg.closest('#logTgl')) { var o = $('#logTgl').getAttribute('aria-expanded') !== 'true'; $('#logTgl').setAttribute('aria-expanded', String(o)); $('#logBody').hidden = !o; setPref('logopen', o ? '1' : '0'); if (o) $('#log').scrollTop = $('#log').scrollHeight; return; }
+      if (tg.closest && tg.closest('#logTgl')) { var o = $('#logTgl').getAttribute('aria-expanded') !== 'true'; $('#logTgl').setAttribute('aria-expanded', String(o)); $('#logBody').hidden = !o; setPref('logopen', o ? '1' : '0'); if (o) { logRefresh(); $('#log').scrollTop = $('#log').scrollHeight; } return; }
       if (tg.closest && tg.closest('#menuBtn')) { menu(!$('#top').classList.contains('menu-open')); return; }
       if (!(tg.closest && tg.closest('#tbActions'))) menu(false);
     });
@@ -827,6 +979,7 @@
       if (t.name === 'theme') { setPref('theme', t.value); applyTheme(); return; }
       if (t.name === 'dens') { setPref('density', t.value); applyPrefs(); return; }
       if (t.id === 'sMotion') { setPref('motion', t.checked ? 'reduce' : 'full'); applyPrefs(); return; }
+      if (t.getAttribute('data-f') === 'user-role') { patchUser(t.getAttribute('data-u'), { role: t.value }, 'تم تغيير الدور'); return; }
       if (t.getAttribute('data-f')) { onFieldChange(t); return; }
       if (t.closest('#dlg')) {
         if (t.name === 'win') { preview(); winHint(); }
@@ -856,6 +1009,13 @@
     dlg.addEventListener('cancel', function (e) { e.preventDefault(); closeProject(); });
     $('#setForm').addEventListener('submit', function (e) { e.preventDefault(); });
     $('#pwForm').addEventListener('submit', changePw);
+    $('#uf').addEventListener('submit', saveUser);
+    $('#uPw').addEventListener('input', pwMeter);
+    $('#uShow').addEventListener('click', function () { var on = $('#uPw').type === 'password'; $('#uPw').type = on ? 'text' : 'password'; this.textContent = on ? 'إخفاء' : 'إظهار'; this.setAttribute('aria-pressed', String(on)); });
+    $('#uGen').addEventListener('click', function () { $('#uPw').value = genPw(); $('#uPw').type = 'text'; $('#uShow').textContent = 'إخفاء'; $('#uShow').setAttribute('aria-pressed', 'true'); pwMeter(); $('#uPw').focus(); });
+    $('#udlg').addEventListener('close', function () { $('#uPw').value = ''; });
+    $('#confTheirs').addEventListener('click', conflictTheirs); $('#confMine').addEventListener('click', conflictMine);
+    $('#conf').addEventListener('cancel', function (e) { e.preventDefault(); });
 
     document.addEventListener('keydown', function (e) {
       var t = e.target, mod = e.ctrlKey || e.metaKey, anyDlg = $('dialog[open]');
@@ -874,11 +1034,22 @@
       if (e.key === 'Delete' && ui.sel.size && location.hash === '#projects' && !(t.closest && t.closest('button,a'))) { e.preventDefault(); bulkDelete(); }
     });
     window.addEventListener('hashchange', function () { route(true); });
-    window.addEventListener('beforeunload', function (e) { if (ui.dirty) { e.preventDefault(); e.returnValue = ''; } });
+    window.addEventListener('beforeunload', function (e) { if (ui.dirty || ui.sv === 'saving' || ui.sv === 'err' || ui.sv === 'conflict') { e.preventDefault(); e.returnValue = ''; } });
     /* header height for the sticky bars (the header's own min-height is a literal, so this cannot feed back) */
     var tbm = function () { var h = $('.top-in').offsetHeight + 1; if (Math.abs(h - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tb')) || 0)) > 0.5) document.documentElement.style.setProperty('--tb', h + 'px'); };
     tbm(); window.addEventListener('resize', tbm); if (window.ResizeObserver) new ResizeObserver(tbm).observe($('.top-in'));
-    renderAll({ force: true }); route(false);
+    applyRole(); renderAll({ force: true }); route(false); logRefresh();
   }
-  init();
+  /* boot: ask the server who we are; no backend (404 / network error) => local mode */
+  API.probe().then(function (pr) {
+    if (pr.mode === 'server') {
+      if (!pr.user) { location.replace('login.html'); return; }
+      CTX.mode = 'server'; CTX.user = pr.user;
+      API.req('GET', '/api/data').then(function (r) {
+        if (r.status === 401) { location.replace('login.html'); return; }
+        var j = r.ok && r.json ? r.json : { data: null, updated: 0 };
+        D = normalize(j.data && j.data.camps ? clone(j.data) : clone(S.defaults)); ui.base = j.updated || 0; init();
+      }, function () { CTX.mode = 'local'; D = normalize(clone(S.get())); init(); });
+    } else { D = normalize(clone(S.get())); init(); }
+  });
 })();

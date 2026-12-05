@@ -6,7 +6,7 @@
   var KEY = 'expo.data.v1', base = window.EXPO_DATA || { camps: [] };
   var defaults = JSON.parse(JSON.stringify(base));
   function load() { try { var r = localStorage.getItem(KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
-  var ov = load();
+  var ov = window.EXPO_SERVER ? null : load();
   if (ov && ov.camps && ov.camps.length) window.EXPO_DATA = ov;
   window.EXPO_STORE = {
     key: KEY,

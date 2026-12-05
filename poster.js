@@ -11,6 +11,9 @@
     tw: { bg: '#07050F', ink: '#FFFFFF', mute: '#B9B0E0', glow: 'rgb(79 41 183 / .55)', edge: '#2F2766' }
   };
   var KEYS = ['activity', 'sparkles', 'cursor', 'chart', 'briefcase', 'crosshair', 'key'];
+  /* only http(s) links and local or https images are ever put into href/src (no javascript: or data: from the data file) */
+  function safeUrl(v) { v = String(v || '').trim(); try { var u = new URL(v); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch (e) { return ''; } }
+  function safeImg(v) { v = String(v || '').trim(); return /^(img\/[\w\-./]+|https:\/\/[^\s"'<>]+)$/.test(v) ? v : ''; }
   function keySrc(iconName, colour) { return 'img/keys/' + (KEYS.indexOf(iconName) > -1 ? iconName : 'sparkles') + '-' + (colour || 't') + '.webp'; }
 
   /* sub-camp icons (24px grid, stroke 2), the same drawings as on the keycaps, for small UI */
@@ -40,7 +43,7 @@
       (s.projects || []).forEach(function (p, pi) {
         if (!p || !String(p.name || '').trim()) return;
         projects.push({
-          name: String(p.name).trim(), team: String(p.team || '').trim(), link: String(p.link || '').trim(), desc: String(p.desc || '').trim(), img: p.img || '', winner: Math.max(0, Math.min(3, parseInt(p.winner, 10) || 0)), solo: p.kind === 'solo',
+          name: String(p.name).trim(), team: String(p.team || '').trim(), link: safeUrl(p.link), desc: String(p.desc || '').trim(), img: safeImg(p.img), winner: Math.max(0, Math.min(3, parseInt(p.winner, 10) || 0)), solo: p.kind === 'solo',
           camp: camp, sub: si, subLabel: s.name, icon: s.icon || ''
         });
       });

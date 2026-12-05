@@ -1,56 +1,32 @@
-/* Client-side sign-in for the dashboard. Honest scope: it only gates the dashboard UI in this browser (credentials live in
-   localStorage as username + salted SHA-256). It does NOT protect the published data.js or the site. */
+/* Shared by admin.html and login.html (loaded in <head>, no inline scripts anywhere):
+   1) applies the saved appearance (theme / density / motion) before first paint,
+   2) window.API: tiny same-origin client for the backend (cookie session set by the server). */
 (function () {
   'use strict';
-  var CRED = 'expo.admin.cred', SESS = 'expo.admin.sess', FAIL = 'expo.admin.fail';
-  function ls(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function cred() { try { return JSON.parse(ls(CRED) || 'null'); } catch (e) { return null; } }
-  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); }
-  function rnd() { var a = new Uint8Array(16); crypto.getRandomValues(a); return hex(a); }
-  function hash(salt, pw) {
-    if (!window.crypto || !crypto.subtle) return Promise.reject(new Error('المتصفح لا يدعم التشفير هنا. افتح اللوحة عبر https أو localhost.'));
-    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pw)).then(hex);
-  }
-  function fails() { try { return JSON.parse(ls(FAIL) || '{"n":0,"until":0}'); } catch (e) { return { n: 0, until: 0 }; } }
-  function wait() { var f = fails(), r = f.until - Date.now(); return r > 0 ? Math.ceil(r / 1000) : 0; }
-  function bad() {
-    var f = fails(); f.n++;
-    if (f.n >= 5) f.until = Date.now() + Math.min(300, 15 * (f.n - 4)) * 1000;
-    try { localStorage.setItem(FAIL, JSON.stringify(f)); } catch (e) { /* ignore */ }
-  }
-  function good() { try { localStorage.removeItem(FAIL); } catch (e) { /* ignore */ } }
-  function start(u) { try { sessionStorage.setItem(SESS, JSON.stringify({ u: u, t: Date.now() })); } catch (e) { /* ignore */ } }
-  function session() {
-    var c = cred(), s = null;
-    try { s = JSON.parse(sessionStorage.getItem(SESS) || 'null'); } catch (e) { s = null; }
-    return c && s && s.u === c.u ? s : null;
-  }
-  window.AUTH = {
-    hasCred: function () { return !!cred(); },
-    user: function () { var c = cred(); return c ? c.u : ''; },
-    session: session,
-    wait: wait,
-    create: function (u, pw) {
-      var salt = rnd();
-      return hash(salt, pw).then(function (h) { localStorage.setItem(CRED, JSON.stringify({ u: u, s: salt, h: h })); good(); start(u); });
-    },
-    verify: function (u, pw) {
-      var c = cred(), w = wait();
-      if (w) return Promise.reject({ wait: w });
-      if (!c) return Promise.reject(new Error('لا يوجد حساب.'));
-      return hash(c.s, pw).then(function (h) {
-        if (u.trim() === c.u && h === c.h) { good(); start(c.u); return true; }
-        bad(); var w2 = wait(); return Promise.reject(w2 ? { wait: w2 } : { bad: true, left: Math.max(0, 5 - fails().n) });
+  try {
+    var d = document.documentElement, g = function (k, v) { return localStorage.getItem('expo.admin.' + k) || v; }, t = g('theme', 'system');
+    if (t === 'system') t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    d.setAttribute('data-theme', t); d.setAttribute('data-density', g('density', 'comfortable')); d.setAttribute('data-motion', g('motion', 'full'));
+  } catch (e) { /* ignore */ }
+
+  function req(method, path, body) {
+    var o = { method: method, credentials: 'same-origin', headers: {}, cache: 'no-store' };
+    if (method !== 'GET') { o.headers['X-Requested-With'] = 'expo'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body == null ? {} : body); }
+    return fetch(path, o).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
+        return { status: r.status, ok: r.ok, json: j };
       });
-    },
-    change: function (oldPw, newPw) {
-      var c = cred(); if (!c) return Promise.reject(new Error('لا يوجد حساب.'));
-      return hash(c.s, oldPw).then(function (h) {
-        if (h !== c.h) return Promise.reject({ bad: true });
-        var salt = rnd();
-        return hash(salt, newPw).then(function (h2) { localStorage.setItem(CRED, JSON.stringify({ u: c.u, s: salt, h: h2 })); });
-      });
-    },
-    end: function () { try { sessionStorage.removeItem(SESS); } catch (e) { /* ignore */ } }
-  };
+    }, function () { return Promise.reject({ net: true }); });
+  }
+  /* server mode or local mode? 404 / network error / non-JSON answer => no backend (plain static server) */
+  function probe() {
+    return req('GET', '/api/me').then(function (r) {
+      if (r.status === 200 && r.json && r.json.user) return { mode: 'server', user: r.json.user };
+      if (r.status === 401 && r.json) return { mode: 'server', user: null };
+      return { mode: 'local' };
+    }, function () { return { mode: 'local' }; });
+  }
+  function msg(r, fallback) { var j = r && r.json; return (j && (j.message || j.error)) || fallback || 'تعذّر إتمام العملية.'; }
+  window.API = { req: req, probe: probe, msg: msg };
 })();
