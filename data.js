@@ -22,7 +22,7 @@
    partner  شعار نادي طويق: logo للخلفيات الداكنة (أبيض)، وlogoLight للخلفيات الفاتحة (بنفسجي). الملفات من هوية Cyber Week
    ─────────────────────────────────────────────────────────────── */
 window.EXPO_DATA = {
-  siteUrl: '',
+  siteUrl: 'https://ctrlaltcyberweek.online/',
   sample: true,
   event: 'الحفل الختامي للمعسكرات',
   partner: { name: 'نادي طويق', logo: 'img/tuwaiq-club-white.png', logoLight: 'img/tuwaiq-club-violet.png' },
