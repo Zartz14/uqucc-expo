@@ -115,7 +115,7 @@ export function validate(d) {
   const pl = d.partner || {};
   const out = {
     siteUrl: url(d.siteUrl), sample: !!d.sample, event: S(d.event, 100) || 'الحفل الختامي للمعسكرات',
-    partner: { name: S(pl.name, 60), logo: SAFE_PATH.test(S(pl.logo, 200)) ? S(pl.logo, 200) : 'img/tuwaiq-club-white.png', logoLight: SAFE_PATH.test(S(pl.logoLight, 200)) ? S(pl.logoLight, 200) : 'img/tuwaiq-club-violet.png' },
+    partner: { name: S(pl.name, 60), logo: SAFE_PATH.test(S(pl.logo, 200)) ? S(pl.logo, 200) : '', logoLight: SAFE_PATH.test(S(pl.logoLight, 200)) ? S(pl.logoLight, 200) : '' },
     camps,
   };
   return bad.length ? { bad } : { data: out };

@@ -25,7 +25,7 @@ window.EXPO_DATA = {
   siteUrl: 'https://ctrlaltcyberweek.online/',
   sample: true,
   event: 'الحفل الختامي للمعسكرات',
-  partner: { name: 'نادي طويق', logo: 'img/tuwaiq-club-white.png', logoLight: 'img/tuwaiq-club-violet.png' },
+  partner: { name: 'نادي طويق', logo: '', logoLight: '' },
 
   camps: [
     {

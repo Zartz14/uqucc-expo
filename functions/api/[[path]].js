@@ -19,18 +19,18 @@ export async function onRequest({ request, env, params }) {
 
     if (path === '/me' && m === 'GET') return me ? json({ user: { username: me.username, role: me.role } }) : err(401, 'auth', 'غير مسجّل الدخول.');
 
-    if (path === '/needs-setup' && m === 'GET') { const l = await env.EXPO.list({ prefix: 'u:', limit: 1 }); return json({ setup: l.keys.length === 0 }); }
+    if (path === '/needs-setup' && m === 'GET') { if (await env.EXPO.get('setupdone')) return json({ setup: false }); const l = await env.EXPO.list({ prefix: 'u:', limit: 1 }); return json({ setup: l.keys.length === 0 }); }
 
     if (path === '/setup' && m === 'POST') {
       const b = await body(request), l = await env.EXPO.list({ prefix: 'u:', limit: 1 });
-      if (l.keys.length) return err(409, 'done', 'تم الإعداد مسبقًا.');
+      if (l.keys.length || await env.EXPO.get('setupdone')) return err(409, 'done', 'تم الإعداد مسبقًا.');
       const key = 'setup:' + ip(request), wait = await rlCheck(env, key); if (wait) return err(429, 'rate', 'محاولات كثيرة.', { retryAfter: wait });
       if (!env.SETUP_TOKEN || !safeEq(String(b.token || ''), env.SETUP_TOKEN)) { await rlFail(env, key); return err(403, 'token', 'رمز الإعداد غير صحيح.'); }
       const name = String(b.username || '').toLowerCase(); if (!USER_RE.test(name)) return err(400, 'user', 'اسم المستخدم 3–32 حرفًا (a-z 0-9 . _ -).');
       const pp = pwProblem(b.password); if (pp) return err(400, 'pw', pp);
       const h = await hashPw(b.password);
       await env.EXPO.put('u:' + name, JSON.stringify({ username: name, role: 'admin', created: Date.now(), ...h }));
-      await logAdd(env, name, 'setup', 'first admin created');
+      await env.EXPO.put('setupdone', '1'); await logAdd(env, name, 'setup', 'first admin created');
       const tok = await newSession(env, name);
       return json({ user: { username: name, role: 'admin' } }, 200, { 'Set-Cookie': setCookie(tok) });
     }
