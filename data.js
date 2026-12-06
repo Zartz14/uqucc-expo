@@ -1152,7 +1152,7 @@ window.EXPO_DATA = {
       },
       {
        "name": "شفرة رحّال (RAHHAL Cipher)",
-       "team": "رحّاله",
+       "team": "الرحّالة",
        "link": "https://drive.google.com/file/d/1uUvBlAkfmpZhm4eAxPC-eu6aaOUZo7um/view?usp=sharing",
        "desc": "الأعضاء: ريماس احمد الجهني (القائدة) – سيرين محمد الحربي – سارة محمد السبيعي",
        "winner": 3,
@@ -1184,7 +1184,7 @@ window.EXPO_DATA = {
       },
       {
        "name": "شفرة مسار الأثر (Masar Al-Athar)",
-       "team": "قُصّاص الأثر (Qussas AlAthar)",
+       "team": "قُصّاص الأثر",
        "link": "https://drive.google.com/file/d/1GeEn5DsaXMps-SVbyK-XtPke3osZZsks/view?usp=sharing",
        "desc": "الأعضاء: محمد حسن السيالي (القائد) – عنايةالله عبدالرحمن أنديجاني – فايز حسن العامري – عبدالله شنيف السلمي – سلطان عبدالله المطرفي",
        "winner": 1,
@@ -1200,7 +1200,7 @@ window.EXPO_DATA = {
       },
       {
        "name": "شفرة الشطرنج",
-       "team": "Cipher Breakers",
+       "team": "كاسرات الشفرات",
        "link": "https://drive.google.com/file/d/1JPD0f2lb_RcKyf8QKdxWZjP3gNa1PFv4/view?usp=sharing",
        "desc": "الأعضاء: أمل سعيد عبد الخالق (القائدة) – ليان مازن مكاوي – ليان طلال العنزي – فجر العصيمي – شذا العتيبي",
        "winner": 2,
