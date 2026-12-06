@@ -141,7 +141,7 @@
       h += '<figure class="art ' + (p.left ? 'l' : 'r') + ' z-' + p.camp.theme + '"' + reg('fog', p.d - 160, p.d + 160) + ' style="' + tf(p.left ? -372 : 372, -40, p.d, ' rotateY(' + (p.left ? 24 : -24) + 'deg)') + '">' +
         (WONLY ? '<span class="medal r' + p.winner + '" aria-hidden="true"><i></i>' + RANK[p.winner] + '</span>' : '') +
         '<button class="frame" type="button" data-i="' + P.indexOf(p) + '" aria-label="' + E(p.name + '، ' + p.team + '، ' + X.label(p)) + '. افتح البطاقة">' + SEL + X.poster(p) + '</button>' +
-        '<figcaption class="plaque"><span class="num">' + two(p.id) + '</span><b>' + E(p.name) + '</b><small>' + E(p.team) + '</small>' +
+        '<figcaption class="plaque"><span class="num">' + two(p.id) + '</span><b>' + E(p.name) + '</b><small>' + E(p.team) + '</small>' + (mem(p) ? '<em class="pl-mem">' + E(mem(p)) + '</em>' : '') +
         '<span class="pl-load"><i class="pl-f">' + fileOf(p) + '</i><i class="pl-pc">0%</i><i class="pl-b">' + asciiBar(0) + '</i></span></figcaption></figure>';
     });
     hall.innerHTML = h;
@@ -231,11 +231,13 @@
   var flags = {};
   function flag(name, v) { if (flags[name] === v) return; flags[name] = v; body.classList.toggle(name, v); }
 
+  /* team winners: list the members under the team name */
+  function mem(p) { return p.winner && p.desc && p.desc.indexOf('الأعضاء: ') === 0 ? p.desc.slice(9) : ''; }
   function fillCap(p) {
     var card = $('cap-card');
     $('cap-no').textContent = two(p.id);
     $('cap-name').textContent = p.name;
-    $('cap-by').textContent = p.team;
+    $('cap-by').textContent = p.team; $('cap-mem').textContent = mem(p);
     $('cap-where').textContent = (WONLY && p.winner ? RANK[p.winner] + ' · ' : '') + X.label(p);
     card.classList.toggle('tw', p.camp.theme === 'tw');
     card.setAttribute('aria-label', 'افتح بطاقة ' + p.name + '، ' + p.team);

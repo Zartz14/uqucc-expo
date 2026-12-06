@@ -101,10 +101,10 @@ export function validate(d) {
   const camps = (d.camps || []).slice(0, 12).map((c, ci) => {
     const id = S(c && c.id, 40).toLowerCase(); if (!/^[a-z0-9-]{1,40}$/.test(id)) bad.push('معرّف المعسكر ' + (ci + 1) + ' غير صالح'); if (ids[id]) bad.push('معرّف مكرر: ' + id); ids[id] = 1;
     const ranks = {};
-    const subs = (Array.isArray(c.subs) ? c.subs : []).slice(0, 30).map((s) => ({
+    const subs = (Array.isArray(c.subs) ? c.subs : []).slice(0, 30).map((s, si) => ({
       name: S(s && s.name, 80) || 'عام', icon: KEYS.indexOf(s && s.icon) > -1 ? s.icon : 'sparkles', glyph: ICON_RE.test(String((s && s.glyph) || '')) ? String(s.glyph) : '',
       projects: (Array.isArray(s && s.projects) ? s.projects : []).slice(0, 300).map((p) => {
-        total++; let w = parseInt(p && p.winner, 10) || 0; w = w >= 1 && w <= 3 ? w : 0; if (w) { if (ranks[w]) w = 0; else ranks[w] = 1; }
+        total++; let w = parseInt(p && p.winner, 10) || 0; w = w >= 1 && w <= 3 ? w : 0; if (w) { if (ranks[si + "-" + w]) w = 0; else ranks[si + "-" + w] = 1; }
         const img = S(p && p.img, 300);
         return { name: S(p && p.name, 80), team: S(p && p.team, 80), link: url(p && p.link), desc: S(p && p.desc, 280), img: img && SAFE_PATH.test(img) ? img : '', winner: w, kind: p && p.kind === 'solo' ? 'solo' : 'team' };
       }).filter((p) => p.name),

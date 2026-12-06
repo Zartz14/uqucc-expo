@@ -119,8 +119,9 @@
       c.glyph = okGlyph(c.glyph) || (c.theme === 'tw' ? 'shield' : 'terminal');
       c.subs = Array.isArray(c.subs) ? c.subs : [];
       if (!c.subs.length) c.subs.push({ name: 'عام', icon: 'sparkles', projects: [] });
-      var seen = {};
+
       c.subs.forEach(function (s) {
+        var seen = {};
         s.name = str(s.name || 'عام', 80); s.icon = KEYCAPS.indexOf(s.icon) > -1 ? s.icon : 'sparkles';
         s.glyph = okGlyph(s.glyph) || s.icon;
         s.projects = (Array.isArray(s.projects) ? s.projects : []).filter(function (p) { return p && typeof p === 'object'; });
@@ -289,15 +290,15 @@
   }
   function renderWinners() {
     var h = '';
-    D.camps.forEach(function (c) {
-      var by = {}; F.forEach(function (e) { if (e.c === c && e.p.winner) by[e.p.winner] = e; });
-      h += '<div class="wc t-' + c.theme + '"><p class="wh">' + glyph(c.glyph, 'sm') + '<strong>' + esc(c.name) + '</strong></p><ol class="wl">';
+    D.camps.forEach(function (c) { c.subs.forEach(function (sb) {
+      var by = {}; F.forEach(function (e) { if (e.s === sb && e.p.winner) by[e.p.winner] = e; });
+      h += '<div class="wc t-' + c.theme + '"><p class="wh">' + glyph(c.glyph, 'sm') + '<strong>' + esc(sb.name) + '</strong></p><ol class="wl">';
       [1, 2, 3].forEach(function (r) {
         var e = by[r];
         h += '<li class="wr' + (e ? '' : ' none') + '">' + winBadge(r) + (e ? '<button type="button" class="wn" data-act="preview" data-k="' + e.p._k + '">' + esc(e.p.name) + '</button><span class="wt">' + esc(e.p.team) + '</span>' : '<span class="wn">لم يُحدَّد بعد</span>') + '</li>';
       });
       h += '</ol></div>';
-    });
+    }); });
     $('#winners').innerHTML = h || '<p class="hint">لا توجد معسكرات.</p>';
   }
   function renderDist() {
@@ -467,13 +468,13 @@
 
   /* ---------- project actions ---------- */
   function setWinner(e, r) {
-    if (r > 0) F.forEach(function (o) { if (o !== e && o.c === e.c && o.p.winner === r) { delete o.p.winner; L('~', 'rank ' + r + ' cleared ' + pid(o) + ' «' + o.p.name + '»'); } });
+    if (r > 0) F.forEach(function (o) { if (o !== e && o.s === e.s && o.p.winner === r) { delete o.p.winner; L('~', 'rank ' + r + ' cleared ' + pid(o) + ' «' + o.p.name + '»'); } });
     if (r > 0) e.p.winner = r; else delete e.p.winner;
   }
   function toggleWin(k) {
     var e = byKey[k]; if (!e) return;
     var r = 0;
-    if (!e.p.winner) { var used = {}; F.forEach(function (o) { if (o.c === e.c && o.p.winner) used[o.p.winner] = 1; }); r = [1, 2, 3].filter(function (x) { return !used[x]; })[0] || 1; }
+    if (!e.p.winner) { var used = {}; F.forEach(function (o) { if (o.s === e.s && o.p.winner) used[o.p.winner] = 1; }); r = [1, 2, 3].filter(function (x) { return !used[x]; })[0] || 1; }
     commit(r ? 'تعيين فائز' : 'إلغاء فائز', function () { setWinner(e, r); L(r ? '★' : '~', (r ? 'winner #' + r + ' ' : 'winner removed ') + pid(e) + ' «' + e.p.name + '»'); });
   }
   function placeInto(moving, target, targetCamp) {

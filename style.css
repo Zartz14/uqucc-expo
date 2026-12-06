@@ -1335,3 +1335,6 @@ footer .adm-link:hover,footer .adm-link:focus-visible{opacity:1}
 /* phone dialog: the close button sits over the poster's corner, so the corner number steps aside (the card shows n / total) */
 @media (max-width:760px){dialog .poster-no{display:none}}
 .bx-wide .gc-name{font-size:clamp(14px,5.6cqw,24px);line-height:1.15;max-height:calc(3 * 1.15em)}
+
+.cap-mem{display:block;margin-top:4px;font-size:.78em;line-height:1.5;color:var(--mute,#b9b0e0);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}.cap-mem:empty{display:none}
+.pl-mem{display:block;font-style:normal;font-size:.72em;line-height:1.5;opacity:.75;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}.pl-mem:empty{display:none}
