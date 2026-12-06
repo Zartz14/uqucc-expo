@@ -1326,3 +1326,12 @@ footer .adm-link:hover,footer .adm-link:focus-visible{opacity:1}
 .gc-key{max-height:94%;max-width:min(62%,300px)}
 .bx-big .gc-key{max-width:min(52%,280px)}
 .gc-sub{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* long names never spill out of a card: clamp to 3 lines, smaller type in the wide phone card */
+.gc-name{min-width:0;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3}
+.gc-by{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard-name{overflow-wrap:anywhere}
+@container (max-width:380px){.bx-wide .gc-name{font-size:clamp(13px,6.2cqw,20px);-webkit-line-clamp:2;line-clamp:2}}
+/* phone dialog: the close button sits over the poster's corner, so the corner number steps aside (the card shows n / total) */
+@media (max-width:760px){dialog .poster-no{display:none}}
+.bx-wide .gc-name{font-size:clamp(14px,5.6cqw,24px);line-height:1.15;max-height:calc(3 * 1.15em)}

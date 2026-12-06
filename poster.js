@@ -56,7 +56,7 @@
   if (!site && /^https?:$/.test(location.protocol) && !/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(location.hostname)) {
     site = location.origin + location.pathname.replace(/index\.html$/, '');
   }
-  function url(p) { return p.link || (site ? site + '#p' + p.id : ''); }
+  function url(p) { return site ? site.replace(/\/*$/, '/') + 'go/' + p.id : p.link; }
   function where(p) { return p.camp.name + (p.subLabel ? ' · ' + p.subLabel : ''); }
   function label(p) { return p.camp.short + (p.subLabel ? ' · ' + p.subLabel : ''); }
 
